@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#6d28d9">
+<title>USI QR → Obsidian</title>
+<link rel="icon" href="icon.png">
+<style>
+  :root { --accent: #7c3aed; --accent-2: #5b21b6; --soft: #f3effe; --line: #e7e2f5; --text: #1f1d2b; --muted: #6b6880;
+          --ok: #15803d; --ok-soft: #e8f6ee; --err: #b91c1c; --err-soft: #fdecec; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--text); background: #f7f6fb; }
+  header { background: linear-gradient(135deg, var(--accent), var(--accent-2)); color: #fff;
+           padding: calc(18px + env(safe-area-inset-top)) 18px 46px; }
+  header .row { display: flex; align-items: center; gap: 10px; }
+  header img { width: 34px; height: 34px; border-radius: 9px; }
+  header h1 { font-size: 19px; margin: 0; }
+  header p { margin: 6px 0 0; opacity: .9; font-size: 13px; }
+  main { margin: -30px auto 0; max-width: 560px; padding: 0 14px calc(120px + env(safe-area-inset-bottom)); }
+  .card { background: #fff; border: 1px solid var(--line); border-radius: 16px; padding: 14px 16px; margin-bottom: 12px;
+          box-shadow: 0 6px 20px rgba(31,29,43,.06); }
+  .badge { display: inline-block; font-weight: 700; font-size: 12px; background: var(--soft); color: var(--accent-2);
+           padding: 2px 9px; border-radius: 999px; }
+  .meta { color: var(--muted); font-size: 12px; margin-left: 6px; }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(70px, 1fr)); gap: 8px; margin-top: 12px; }
+  .stat { background: var(--soft); border-radius: 12px; padding: 8px 4px; text-align: center; }
+  .stat b { display: block; font-size: 22px; color: var(--accent-2); line-height: 1.15; }
+  .stat span { font-size: 12px; color: var(--muted); }
+  h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 4px 0 8px; }
+  .item { display: flex; gap: 10px; align-items: center; padding: 9px 0; border-top: 1px solid var(--line); }
+  h2 + .item { border-top: none; }
+  .when { flex: none; width: 58px; text-align: center; border: 1px solid var(--line); border-radius: 10px; padding: 3px 0; }
+  .when b { display: block; font-size: 17px; color: var(--accent-2); line-height: 1.2; }
+  .when span { font-size: 10px; color: var(--muted); text-transform: uppercase; }
+  .what { flex: 1; min-width: 0; }
+  .what .t { font-weight: 600; }
+  .what .s { font-size: 12px; color: var(--muted); }
+  .pill { flex: none; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: var(--soft); color: var(--accent-2); }
+  .pill.red { background: var(--err-soft); color: var(--err); } .pill.green { background: var(--ok-soft); color: var(--ok); }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip { font-size: 12px; padding: 4px 10px; border-radius: 999px; background: var(--soft); }
+  label { font-size: 13px; color: var(--muted); display: block; margin-bottom: 6px; }
+  input { width: 100%; font: inherit; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; }
+  .hint { font-size: 12px; color: var(--muted); margin: 8px 0 0; }
+  .bar { position: fixed; left: 0; right: 0; bottom: 0; background: rgba(255,255,255,.96); border-top: 1px solid var(--line);
+         padding: 12px 14px calc(12px + env(safe-area-inset-bottom)); backdrop-filter: blur(8px); }
+  .bar .in { max-width: 560px; margin: 0 auto; display: flex; gap: 8px; }
+  button { font: 600 15px system-ui, sans-serif; border-radius: 12px; padding: 13px 14px; border: 1px solid var(--line);
+           background: #fff; color: var(--text); }
+  button.primary { flex: 1; border: none; color: #fff; background: linear-gradient(135deg, var(--accent), var(--accent-2)); }
+  .msg { padding: 12px 14px; border-radius: 12px; margin-bottom: 12px; }
+  .msg.err { background: var(--err-soft); color: var(--err); } .msg.ok { background: var(--ok-soft); color: var(--ok); }
+  ol { padding-left: 20px; margin: 6px 0 0; } li { margin: 4px 0; }
+</style>
+</head>
+<body>
+<header>
+  <div class="row"><img src="icon.png" alt=""><h1>USI QR → Obsidian</h1></div>
+  <p>Scanned from your computer. Nothing is uploaded: the data travels inside the QR code.</p>
+</header>
+<main id="main"><div class="card">Reading the QR code…</div></main>
+<div class="bar" id="bar" hidden><div class="in">
+  <button id="share" title="Share or copy the note">Share</button>
+  <button class="primary" id="add">Add to Obsidian</button>
+</div></div>
+
+<script>
+"use strict";
+// Package format (made by the extension, content.js → phonePackage):  #1.<base64url(deflate-raw(JSON))>
+//   iCorsi     {s:"i", t, c:[course], d:[[title, courseIndex, date, status 0=to do 1=overdue 2=no action]]}
+//   GestU      {s:"g", t, e:[[course, date, mode, room, lecturer, registration]]}
+//   CareerGate {s:"c", t, n:totalOnSite, o:[[published, company, position, type, city]]}
+const SOURCES = { i: "iCorsi", g: "GestU", c: "CareerGate" };
+const MON = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+const DOW = ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
+const $ = (s) => document.querySelector(s);
+const h = (tag, cls, ...kids) => { const e = document.createElement(tag); if (cls) e.className = cls;
+  for (const k of kids) if (k != null && k !== false) e.append(k instanceof Node ? k : String(k)); return e; };
+
+async function decode(hash) {
+  const m = hash.match(/^#1\.([A-Za-z0-9_-]+)$/);
+  if (!m) throw new Error("This link does not contain a USI QR package.");
+  const b64 = m[1].replace(/-/g, "+").replace(/_/g, "/");
+  const bytes = Uint8Array.from(atob(b64 + "===".slice((b64.length + 3) % 4)), (c) => c.charCodeAt(0));
+  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
+  return JSON.parse(await new Response(stream).text());
+}
+
+const fmtDay = (iso) => { const d = new Date(iso.slice(0, 10) + "T12:00"); return `${DOW[d.getDay()]} ${d.getDate()} ${MON[d.getMonth()]}`; };
+const fmt = (iso) => iso ? fmtDay(iso) + (iso.includes("T") ? " " + iso.slice(11, 16) : "") : "no date";
+const whenBox = (iso) => iso
+  ? h("div", "when", h("b", null, new Date(iso.slice(0, 10) + "T12:00").getDate()),
+      h("span", null, MON[+iso.slice(5, 7) - 1] + (iso.includes("T") ? " " + iso.slice(11, 16) : "")))
+  : h("div", "when", h("b", null, "—"), h("span", null, "no date"));
+const STATUS = [["to do", ""], ["overdue", "red"], ["no action", "green"]];
+
+// ---------- markdown note for Obsidian (one note per source, replaced on every scan) ----------
+function markdown(p) {
+  const src = SOURCES[p.s];
+  const now = new Date(), p2 = (n) => String(n).padStart(2, "0");
+  const scanned = `${now.getFullYear()}-${p2(now.getMonth() + 1)}-${p2(now.getDate())}T${p2(now.getHours())}:${p2(now.getMinutes())}`;
+  const lines = ["---", `source: ${src}`, `scanned: ${scanned}`, `exported: ${p.t}`, "---",
+    `# ${src}`, "", `> Scanned from the USI QR extension. This note is **replaced on every scan** — keep your own notes elsewhere.`, ""];
+  if (p.s === "i") {
+    lines.push("## Deadlines");
+    for (const [title, ci, date, st] of p.d)
+      lines.push(`- [${st === 2 ? "x" : " "}] **${title}** — ${p.c[ci] || ""} · ${fmt(date)}${st === 1 ? " · ⚠️ overdue" : ""}`);
+    lines.push("", "## Courses", ...p.c.map((c) => `- ${c}`));
+  } else if (p.s === "g") {
+    lines.push("## Exams", "| Course | Date | Mode | Room | Lecturer | Registration |", "|---|---|---|---|---|---|");
+    for (const [course, date, mode, room, lect, reg] of p.e)
+      lines.push(`| ${course} | ${date ? fmt(date) : "—"} | ${mode || "—"} | ${room || "—"} | ${lect || "—"} | ${reg || "—"} |`);
+  } else {
+    lines.push(`## Latest offers (${p.o.length} of ${p.n})`, "| Published | Company | Position | Type | City |", "|---|---|---|---|---|");
+    for (const [pub, company, pos, type, city] of p.o)
+      lines.push(`| ${pub ? fmtDay(pub) : "—"} | ${company} | ${pos.replace(/\|/g, "/")} | ${type} | ${city} |`);
+  }
+  return lines.join("\n") + "\n";
+}
+
+// ---------- preview ----------
+function render(p) {
+  const src = SOURCES[p.s];
+  const main = $("#main");
+  const head = h("div", "card", h("span", "badge", src), h("span", "meta", `exported ${fmt(p.t)}`));
+  const out = [head];
+  if (p.s === "i") {
+    const todo = p.d.filter((x) => x[3] !== 2).length;
+    head.append(h("div", "stats", ...[[p.c.length, "courses"], [p.d.length, "deadlines"], [todo, "to do"]]
+      .map(([n, l]) => h("div", "stat", h("b", null, n), h("span", null, l)))));
+    out.push(h("div", "card", h("h2", null, "Deadlines"), ...p.d.map(([t, ci, d, st]) =>
+      h("div", "item", whenBox(d), h("div", "what", h("div", "t", t), h("div", "s", p.c[ci] || "")), h("span", "pill " + STATUS[st][1], STATUS[st][0])))));
+    out.push(h("div", "card", h("h2", null, "Courses"), h("div", "chips", ...p.c.map((c) => h("span", "chip", c)))));
+  } else if (p.s === "g") {
+    head.append(h("div", "stats", ...[[p.e.length, "exams"], [p.e.filter((e) => e[1]).length, "with date"]]
+      .map(([n, l]) => h("div", "stat", h("b", null, n), h("span", null, l)))));
+    out.push(h("div", "card", h("h2", null, "Exams"), ...p.e.map(([c, d, mode, room, lect, reg]) =>
+      h("div", "item", whenBox(d), h("div", "what", h("div", "t", c), h("div", "s", [mode, room, lect].filter(Boolean).join(" · "))),
+        reg ? h("span", "pill " + (/^registered$/i.test(reg) ? "green" : "red"), reg) : null))));
+  } else {
+    head.append(h("div", "stats", ...[[p.o.length, "in this QR"], [p.n, "on CareerGate"]]
+      .map(([n, l]) => h("div", "stat", h("b", null, n), h("span", null, l)))));
+    out.push(h("div", "card", h("h2", null, "Latest offers"), ...p.o.map(([pub, company, pos, type, city]) =>
+      h("div", "item", whenBox(pub), h("div", "what", h("div", "t", pos), h("div", "s", `${company} · ${city}`)),
+        h("span", "pill " + (type === "Job" ? "" : "green"), type)))));
+  }
+  const vault = h("input"); vault.id = "vault"; vault.value = localStorage.getItem("usiqr-vault") || "USI";
+  vault.autocapitalize = "off"; vault.spellcheck = false;
+  vault.addEventListener("change", () => localStorage.setItem("usiqr-vault", vault.value.trim()));
+  const lab = h("label", null, "Obsidian vault on this phone"); lab.htmlFor = "vault";
+  out.push(h("div", "card", lab, vault,
+    h("p", "hint", `Creates or replaces the note “USI Mobile/${src}” in that vault.`)));
+  main.replaceChildren(...out);
+
+  const md = markdown(p);
+  $("#bar").hidden = false;
+  $("#add").onclick = () => {
+    const name = (vault.value.trim() || "USI"); localStorage.setItem("usiqr-vault", name);
+    const q = new URLSearchParams({ vault: name, file: `USI Mobile/${src}`, content: md, overwrite: "true" });
+    location.href = "obsidian://new?" + q.toString().replace(/\+/g, "%20");
+  };
+  $("#share").onclick = async () => {
+    try {
+      if (navigator.share) await navigator.share({ title: `USI ${src}`, text: md });
+      else { await navigator.clipboard.writeText(md); flash("Markdown copied."); }
+    } catch (e) { if (e.name !== "AbortError") { await navigator.clipboard.writeText(md).catch(() => {}); flash("Markdown copied."); } }
+  };
+}
+function flash(text) { const m = h("div", "msg ok", text); $("#main").prepend(m); setTimeout(() => m.remove(), 2500); }
+
+function intro(error) {
+  $("#main").replaceChildren(
+    error ? h("div", "msg err", error) : null,
+    h("div", "card", h("h2", null, "How it works"), h("ol", null,
+      h("li", null, "On your computer, open iCorsi, GestU or CareerGate with the USI QR extension."),
+      h("li", null, "Click the purple QR button and choose 📱 Phone."),
+      h("li", null, "Scan the QR code with your phone camera and tap Add to Obsidian."))));
+}
+
+async function start() {
+  // keep the data out of the address bar / history once read; sessionStorage keeps it for reloads
+  const hash = location.hash || sessionStorage.getItem("usiqr-hash") || "";
+  if (!hash) return intro();
+  try {
+    const p = await decode(hash);
+    if (!SOURCES[p.s]) throw new Error("Unknown package.");
+    sessionStorage.setItem("usiqr-hash", hash);
+    history.replaceState(null, "", location.pathname);
+    render(p);
+  } catch (e) { intro(e.message || String(e)); }
+}
+addEventListener("hashchange", start);
+start();
+</script>
+</body>
+</html>
