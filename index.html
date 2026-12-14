@@ -70,95 +70,141 @@
 
 <script>
 "use strict";
-// Package format (made by the extension, content.js → phonePackage):  #1.<base64url(deflate-raw(JSON))>
-//   iCorsi     {s:"i", t, c:[course], d:[[title, courseIndex, date, status 0=to do 1=overdue 2=no action]]}
-//   GestU      {s:"g", t, e:[[course, date, mode, room, lecturer, registration]]}
-//   CareerGate {s:"c", t, n:totalOnSite, o:[[published, company, position, type, city]]}
+// Package format (made by the extension, content.js → phonePackage; keep the two in sync):
+//   #2.<base64url(deflate-raw(JSON))>, rows are value arrays, empty trailing values dropped, links reduced to ids.
+//   iCorsi     {s:"i", t, c:[[name, code, category, progress, start, end, courseId, starred]],
+//               d:[[title, courseIndex, date, status 0 to do|1 overdue|2 no action, type, action, event, end, location, link]]}
+//   GestU      {s:"g", t, g:degree, e:[[course, date, mode, room, lecturer, registration, section, regDeadline, timeLeft, remark]]}
+//   CareerGate {s:"c", t, n:totalOnSite, o:[[id, published, company, "I"|"J", position, area, city, country]]}
 const SOURCES = { i: "iCorsi", g: "GestU", c: "CareerGate" };
 const MON = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
 const DOW = ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
+const ICORSI = "https://www.icorsi.ch";
+const GESTU = "https://ssl.lu.usi.ch/newgestu/Esami.aspx";
+const CAREER = "https://careergate.usi.ch/ConsultazioneOfferte/Default.aspx?autologin=1&az=0";
+const STATUS = ["to do", "overdue", "no pending action"];
 const $ = (s) => document.querySelector(s);
 const h = (tag, cls, ...kids) => { const e = document.createElement(tag); if (cls) e.className = cls;
   for (const k of kids) if (k != null && k !== false) e.append(k instanceof Node ? k : String(k)); return e; };
 
 async function decode(hash) {
-  const m = hash.match(/^#1\.([A-Za-z0-9_-]+)$/);
-  if (!m) throw new Error("This link does not contain a USI QR package.");
+  const m = hash.match(/^#2\.([A-Za-z0-9_-]+)$/);
+  if (!m) throw new Error("This link does not contain a USI QR package (or it comes from an old version of the extension).");
   const b64 = m[1].replace(/-/g, "+").replace(/_/g, "/");
   const bytes = Uint8Array.from(atob(b64 + "===".slice((b64.length + 3) % 4)), (c) => c.charCodeAt(0));
   const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
-  return JSON.parse(await new Response(stream).text());
+  return expand(JSON.parse(await new Response(stream).text()));
 }
 
-const fmtDay = (iso) => { const d = new Date(iso.slice(0, 10) + "T12:00"); return `${DOW[d.getDay()]} ${d.getDate()} ${MON[d.getMonth()]}`; };
-const fmt = (iso) => iso ? fmtDay(iso) + (iso.includes("T") ? " " + iso.slice(11, 16) : "") : "no date";
+// compact rows → objects with every field
+const longLink = (l) => !l ? "" : /^\w+:\d+$/.test(l) ? `${ICORSI}/mod/${l.split(":")[0]}/view.php?id=${l.split(":")[1]}`
+  : l.startsWith("/") ? ICORSI + l : l;
+function expand(p) {
+  const v = (r, i) => (r[i] === undefined || r[i] === "" ? null : r[i]);
+  const base = { s: p.s, source: SOURCES[p.s], t: p.t };
+  if (p.s === "i") {
+    const courses = p.c.map((r) => ({ name: r[0], code: v(r, 1), category: v(r, 2), progress: v(r, 3), start: v(r, 4), end: v(r, 5),
+      url: v(r, 6) ? `${ICORSI}/course/view.php?id=${r[6]}` : null, starred: !!v(r, 7) }));
+    const deadlines = p.d.map((r) => ({ title: r[0], course: courses[r[1]]?.name || "", date: v(r, 2), status: STATUS[v(r, 3) || 0],
+      type: v(r, 4), action: v(r, 5), event: v(r, 6), end: v(r, 7), location: v(r, 8), url: longLink(v(r, 9)) || null }));
+    return { ...base, courses, deadlines };
+  }
+  if (p.s === "g") return { ...base, degree: p.g || null, exams: p.e.map((r) => ({ course: r[0], date: v(r, 1), mode: v(r, 2), room: v(r, 3),
+    lecturer: v(r, 4), registration: v(r, 5), section: v(r, 6), regDeadline: v(r, 7), timeLeft: v(r, 8), remark: v(r, 9) })) };
+  if (p.s === "c") return { ...base, total: p.n, offers: p.o.map((r) => ({ id: r[0], published: v(r, 1), company: v(r, 2),
+    type: r[3] === "I" ? "Internship" : "Job", position: v(r, 4), area: v(r, 5), city: v(r, 6), country: v(r, 7) })) };
+  throw new Error("Unknown package.");
+}
+
+const fmtDay = (iso) => { const d = new Date(iso.slice(0, 10) + "T12:00"); return `${DOW[d.getDay()]} ${d.getDate()} ${MON[d.getMonth()]} ${d.getFullYear()}`; };
+const fmt = (iso) => iso ? fmtDay(iso) + (iso.includes("T") ? " " + iso.slice(11, 16) : "") : "—";
 const whenBox = (iso) => iso
   ? h("div", "when", h("b", null, new Date(iso.slice(0, 10) + "T12:00").getDate()),
       h("span", null, MON[+iso.slice(5, 7) - 1] + (iso.includes("T") ? " " + iso.slice(11, 16) : "")))
   : h("div", "when", h("b", null, "—"), h("span", null, "no date"));
-const STATUS = [["to do", ""], ["overdue", "red"], ["no action", "green"]];
+const PILL = { "to do": "", overdue: "red", "no pending action": "green" };
 
-// ---------- markdown note for Obsidian (one note per source, replaced on every scan) ----------
-function markdown(p) {
-  const src = SOURCES[p.s];
+// ---------- the Obsidian note: everything in the QR, in one file ----------
+const cell = (s) => (s == null || s === "" ? "—" : String(s).replace(/\|/g, "/").replace(/\n/g, " "));
+const kv = (pairs) => pairs.filter(([, val]) => val != null && val !== "").map(([k, val]) => `- **${k}:** ${val}`);
+function markdown(x) {
   const now = new Date(), p2 = (n) => String(n).padStart(2, "0");
   const scanned = `${now.getFullYear()}-${p2(now.getMonth() + 1)}-${p2(now.getDate())}T${p2(now.getHours())}:${p2(now.getMinutes())}`;
-  const lines = ["---", `source: ${src}`, `scanned: ${scanned}`, `exported: ${p.t}`, "---",
-    `# ${src}`, "", `> Scanned from the USI QR extension. This note is **replaced on every scan** — keep your own notes elsewhere.`, ""];
-  if (p.s === "i") {
-    lines.push("## Deadlines");
-    for (const [title, ci, date, st] of p.d)
-      lines.push(`- [${st === 2 ? "x" : " "}] **${title}** — ${p.c[ci] || ""} · ${fmt(date)}${st === 1 ? " · ⚠️ overdue" : ""}`);
-    lines.push("", "## Courses", ...p.c.map((c) => `- ${c}`));
-  } else if (p.s === "g") {
-    lines.push("## Exams", "| Course | Date | Mode | Room | Lecturer | Registration |", "|---|---|---|---|---|---|");
-    for (const [course, date, mode, room, lect, reg] of p.e)
-      lines.push(`| ${course} | ${date ? fmt(date) : "—"} | ${mode || "—"} | ${room || "—"} | ${lect || "—"} | ${reg || "—"} |`);
+  const fm = ["---", `source: ${x.source}`, `scanned: ${scanned}`, `exported: ${x.t}`];
+  const out = [];
+  const task = (d, withCourse) => `- [${d.status === "no pending action" ? "x" : " "}] **${d.title}**` +
+    (withCourse && d.course ? ` — [[#${d.course}]]` : "") + ` · ${fmt(d.date)}` +
+    (d.status === "overdue" ? " · ⚠️ overdue" : "") + (d.action ? ` · ${d.action}` : "") + (d.url ? ` · [open](${d.url})` : "");
+  if (x.s === "i") {
+    fm.push(`courses: ${x.courses.length}`, `deadlines: ${x.deadlines.length}`,
+            `to_do: ${x.deadlines.filter((d) => d.status !== "no pending action").length}`);
+    out.push("## Deadlines", ...(x.deadlines.length ? x.deadlines.map((d) => task(d, true)) : ["_No deadlines._"]), "", "## Courses");
+    for (const c of x.courses) {
+      out.push("", `### ${c.name}${c.starred ? " ⭐" : ""}`, ...kv([["Code", c.code], ["Category", c.category],
+        ["Progress", c.progress != null ? `${c.progress}%` : null], ["Dates", c.start ? `${fmtDay(c.start)} → ${c.end ? fmtDay(c.end) : "—"}` : null],
+        ["iCorsi", c.url ? `[open course](${c.url})` : null]]));
+      const ds = x.deadlines.filter((d) => d.course === c.name);
+      if (ds.length) out.push("- **Deadlines:**", ...ds.map((d) => "  " + task(d, false)));
+    }
+  } else if (x.s === "g") {
+    fm.push(`exams: ${x.exams.length}`);
+    if (x.degree) out.push(`**Degree:** ${x.degree}`, "");
+    out.push("## Overview", "| Course | Date | Mode | Registration |", "|---|---|---|---|",
+      ...x.exams.map((e) => `| [[#${e.course}]] | ${cell(e.date && fmt(e.date))} | ${cell(e.mode)} | ${cell(e.registration)} |`), "", "## Exams");
+    for (const e of x.exams) out.push("", `### ${e.course}`, ...kv([["Date", e.date && fmt(e.date)], ["Mode", e.mode], ["Room", e.room],
+      ["Lecturer", e.lecturer], ["Registration", e.registration], ["Section", e.section],
+      ["Registration deadline", e.regDeadline && fmt(e.regDeadline)], ["Time left", e.timeLeft], ["Remark", e.remark]]));
+    out.push("", `[Open GestU](${GESTU})`);
   } else {
-    lines.push(`## Latest offers (${p.o.length} of ${p.n})`, "| Published | Company | Position | Type | City |", "|---|---|---|---|---|");
-    for (const [pub, company, pos, type, city] of p.o)
-      lines.push(`| ${pub ? fmtDay(pub) : "—"} | ${company} | ${pos.replace(/\|/g, "/")} | ${type} | ${city} |`);
+    fm.push(`offers: ${x.offers.length}`, `offers_on_site: ${x.total}`);
+    out.push(`## Offers (${x.offers.length === x.total ? `all ${x.total}` : `${x.offers.length} newest of ${x.total}`})`,
+      "| Published | Company | Position | Type | Area | City | Country | ID |", "|---|---|---|---|---|---|---|---|",
+      ...x.offers.map((o) => `| ${cell(o.published)} | ${cell(o.company)} | ${cell(o.position)} | ${o.type} | ${cell(o.area)} | ${cell(o.city)} | ${cell(o.country)} | ${o.id} |`),
+      "", `[Open CareerGate](${CAREER})`);
   }
-  return lines.join("\n") + "\n";
+  fm.push("---");
+  return [...fm, `# ${x.source}`, "", "> Scanned from the USI QR extension. This note is **replaced on every scan**: keep your own notes elsewhere.", "", ...out].join("\n") + "\n";
 }
 
 // ---------- preview ----------
-function render(p) {
-  const src = SOURCES[p.s];
-  const main = $("#main");
-  const head = h("div", "card", h("span", "badge", src), h("span", "meta", `exported ${fmt(p.t)}`));
+const stats = (list) => h("div", "stats", ...list.map(([n, l]) => h("div", "stat", h("b", null, n), h("span", null, l))));
+function render(x) {
+  const src = x.source;
+  const head = h("div", "card", h("span", "badge", src), h("span", "meta", `exported ${fmt(x.t)}`));
   const out = [head];
-  if (p.s === "i") {
-    const todo = p.d.filter((x) => x[3] !== 2).length;
-    head.append(h("div", "stats", ...[[p.c.length, "courses"], [p.d.length, "deadlines"], [todo, "to do"]]
-      .map(([n, l]) => h("div", "stat", h("b", null, n), h("span", null, l)))));
-    out.push(h("div", "card", h("h2", null, "Deadlines"), ...p.d.map(([t, ci, d, st]) =>
-      h("div", "item", whenBox(d), h("div", "what", h("div", "t", t), h("div", "s", p.c[ci] || "")), h("span", "pill " + STATUS[st][1], STATUS[st][0])))));
-    out.push(h("div", "card", h("h2", null, "Courses"), h("div", "chips", ...p.c.map((c) => h("span", "chip", c)))));
-  } else if (p.s === "g") {
-    head.append(h("div", "stats", ...[[p.e.length, "exams"], [p.e.filter((e) => e[1]).length, "with date"]]
-      .map(([n, l]) => h("div", "stat", h("b", null, n), h("span", null, l)))));
-    out.push(h("div", "card", h("h2", null, "Exams"), ...p.e.map(([c, d, mode, room, lect, reg]) =>
-      h("div", "item", whenBox(d), h("div", "what", h("div", "t", c), h("div", "s", [mode, room, lect].filter(Boolean).join(" · "))),
-        reg ? h("span", "pill " + (/^registered$/i.test(reg) ? "green" : "red"), reg) : null))));
+  if (x.s === "i") {
+    head.append(stats([[x.courses.length, "courses"], [x.deadlines.length, "deadlines"],
+      [x.deadlines.filter((d) => d.status !== "no pending action").length, "to do"]]));
+    out.push(h("div", "card", h("h2", null, "Deadlines"), ...x.deadlines.map((d) =>
+      h("div", "item", whenBox(d.date), h("div", "what", h("div", "t", d.title), h("div", "s", [d.course, d.action].filter(Boolean).join(" · "))),
+        h("span", "pill " + PILL[d.status], d.status === "no pending action" ? "no action" : d.status)))));
+    out.push(h("div", "card", h("h2", null, "Courses"), ...x.courses.map((c) =>
+      h("div", "item", h("div", "what", h("div", "t", c.name + (c.starred ? " ⭐" : "")),
+        h("div", "s", [c.category, c.start && `${fmtDay(c.start)} → ${c.end ? fmtDay(c.end) : "—"}`].filter(Boolean).join(" · "))),
+        c.progress != null ? h("span", "pill", `${c.progress}%`) : null))));
+  } else if (x.s === "g") {
+    head.append(stats([[x.exams.length, "exams"], [x.exams.filter((e) => e.date).length, "with date"],
+      [x.exams.filter((e) => /^registered$/i.test(e.registration || "")).length, "registered"]]));
+    if (x.degree) head.append(h("p", "hint", x.degree));
+    out.push(h("div", "card", h("h2", null, "Exams"), ...x.exams.map((e) =>
+      h("div", "item", whenBox(e.date), h("div", "what", h("div", "t", e.course), h("div", "s", [e.mode, e.room, e.lecturer, e.section].filter(Boolean).join(" · "))),
+        e.registration ? h("span", "pill " + (/^registered$/i.test(e.registration) ? "green" : "red"), e.registration) : null))));
   } else {
-    head.append(h("div", "stats", ...[[p.o.length, "in this QR"], [p.n, "on CareerGate"]]
-      .map(([n, l]) => h("div", "stat", h("b", null, n), h("span", null, l)))));
-    out.push(h("div", "card", h("h2", null, "Latest offers"), ...p.o.map(([pub, company, pos, type, city]) =>
-      h("div", "item", whenBox(pub), h("div", "what", h("div", "t", pos), h("div", "s", `${company} · ${city}`)),
-        h("span", "pill " + (type === "Job" ? "" : "green"), type)))));
+    head.append(stats([[x.offers.length, "in this QR"], [x.total, "on CareerGate"], [x.offers.filter((o) => o.type === "Internship").length, "internships"]]));
+    out.push(h("div", "card", h("h2", null, "Offers"), ...x.offers.map((o) =>
+      h("div", "item", whenBox(o.published), h("div", "what", h("div", "t", o.position), h("div", "s", [o.company, o.area, o.city, o.country].filter(Boolean).join(" · "))),
+        h("span", "pill " + (o.type === "Job" ? "" : "green"), o.type)))));
   }
   const vault = h("input"); vault.id = "vault"; vault.value = localStorage.getItem("usiqr-vault") || "";
   vault.placeholder = "Empty = the vault open in Obsidian";
   vault.autocapitalize = "off"; vault.spellcheck = false;
   vault.addEventListener("change", () => localStorage.setItem("usiqr-vault", vault.value.trim()));
   const lab = h("label", null, "Obsidian vault name (optional, exact spelling)"); lab.htmlFor = "vault";
-  out.push(h("div", "card", lab, vault,
-    h("p", "hint", `Creates or replaces the note “USI ${src}” in that vault.`)));
+  out.push(h("div", "card", lab, vault, h("p", "hint", `Creates or replaces the note “USI ${src}” in that vault.`)));
   if (!localStorage.getItem("usiqr-ready")) out.unshift(firstTime());
-  main.replaceChildren(...out);
+  $("#main").replaceChildren(...out);
 
-  const md = markdown(p);
+  const md = markdown(x);
   $("#bar").hidden = false;
   $("#add").onclick = () => {
     const name = vault.value.trim(); localStorage.setItem("usiqr-vault", name);
@@ -223,7 +269,7 @@ function intro(error) {
     error ? h("div", "msg err", error) : null,
     h("div", "card", h("h2", null, "How it works"), h("ol", null,
       h("li", null, "On your computer, open iCorsi, GestU or CareerGate with the USI QR extension."),
-      h("li", null, "Click the purple QR button and choose 📱 Phone."),
+      h("li", null, "Click the purple QR button."),
       h("li", null, "Scan the QR code with your phone camera and tap Add to Obsidian."))));
 }
 
@@ -233,7 +279,6 @@ async function start() {
   if (!hash) return intro();
   try {
     const p = await decode(hash);
-    if (!SOURCES[p.s]) throw new Error("Unknown package.");
     sessionStorage.setItem("usiqr-hash", hash);
     history.replaceState(null, "", location.pathname);
     render(p);
