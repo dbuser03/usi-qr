@@ -53,6 +53,7 @@
   button.primary { flex: 1; border: none; color: #fff; background: linear-gradient(135deg, var(--accent), var(--accent-2)); }
   .msg { padding: 12px 14px; border-radius: 12px; margin-bottom: 12px; }
   .msg.err { background: var(--err-soft); color: var(--err); } .msg.ok { background: var(--ok-soft); color: var(--ok); }
+  .two { display: flex; gap: 8px; margin-top: 10px; } .two button { flex: 1; padding: 11px 8px; font-size: 14px; }
   ol { padding-left: 20px; margin: 6px 0 0; } li { margin: 4px 0; }
 </style>
 </head>
@@ -154,6 +155,7 @@ function render(p) {
   const lab = h("label", null, "Obsidian vault name (optional, exact spelling)"); lab.htmlFor = "vault";
   out.push(h("div", "card", lab, vault,
     h("p", "hint", `Creates or replaces the note “USI ${src}” in that vault.`)));
+  if (!localStorage.getItem("usiqr-ready")) out.unshift(firstTime());
   main.replaceChildren(...out);
 
   const md = markdown(p);
@@ -171,6 +173,9 @@ function render(p) {
     } else {
       location.href = "obsidian://new?" + query;
     }
+    // the page going to the background means Obsidian opened: the one-time setup card is no longer needed
+    const opened = () => { if (document.visibilityState === "hidden") { localStorage.setItem("usiqr-ready", "1"); $("#first")?.remove(); } };
+    document.addEventListener("visibilitychange", opened, { once: true });
     setTimeout(() => { if (document.visibilityState === "visible") help(md, src); }, 2000);
   };
   $("#share").onclick = async () => {
@@ -180,12 +185,31 @@ function render(p) {
     } catch (e) { if (e.name !== "AbortError") { await navigator.clipboard.writeText(md).catch(() => {}); flash("Markdown copied."); } }
   };
 }
+// Obsidian lets no app or web page create a vault, and drops links while it has none: one tap inside Obsidian is needed once.
+const openObsidian = () => {
+  location.href = /Android/i.test(navigator.userAgent)
+    ? "intent://open#Intent;scheme=obsidian;package=md.obsidian;S.browser_fallback_url=" +
+      encodeURIComponent("https://play.google.com/store/apps/details?id=md.obsidian") + ";end"
+    : "obsidian://open";
+};
+function firstTime() {
+  const open = h("button", "primary", "Open Obsidian"); open.onclick = openObsidian;
+  const done = h("button", null, "I have a vault");
+  done.onclick = () => { localStorage.setItem("usiqr-ready", "1"); $("#first")?.remove(); };
+  const card = h("div", "card", h("h2", null, "First time on this phone?"), h("ol", null,
+    h("li", null, "Tap Open Obsidian (it installs from the Play Store if missing)."),
+    h("li", null, "In Obsidian tap Create new vault, name it USI, tap Create. Only once."),
+    h("li", null, "Come back here and tap Add to Obsidian: the note is created in that vault.")),
+    h("div", "two", open, done));
+  card.id = "first";
+  return card;
+}
 function help(md, src) {
   if ($("#help")) return;
   const copy = h("button", null, "Copy note");
   copy.onclick = async () => { await navigator.clipboard.writeText(md).catch(() => {}); flash("Note copied — paste it into a new note in Obsidian."); };
   const card = h("div", "card", h("h2", null, "Obsidian didn't open?"), h("ol", null,
-    h("li", null, "Open Obsidian once and open your vault, then come back here and tap Add to Obsidian again."),
+    h("li", null, "No vault yet? Obsidian needs one: open it, tap Create new vault, then come back and tap Add to Obsidian again."),
     h("li", null, "If you typed a vault name, it must match exactly (capital letters too) — or leave it empty."),
     h("li", null, `Still nothing? Copy the note and paste it into a new note called “USI ${src}”.`)), copy);
   card.id = "help";
