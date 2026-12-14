@@ -147,20 +147,31 @@ function render(p) {
       h("div", "item", whenBox(pub), h("div", "what", h("div", "t", pos), h("div", "s", `${company} · ${city}`)),
         h("span", "pill " + (type === "Job" ? "" : "green"), type)))));
   }
-  const vault = h("input"); vault.id = "vault"; vault.value = localStorage.getItem("usiqr-vault") || "USI";
+  const vault = h("input"); vault.id = "vault"; vault.value = localStorage.getItem("usiqr-vault") || "";
+  vault.placeholder = "Empty = the vault open in Obsidian";
   vault.autocapitalize = "off"; vault.spellcheck = false;
   vault.addEventListener("change", () => localStorage.setItem("usiqr-vault", vault.value.trim()));
-  const lab = h("label", null, "Obsidian vault on this phone"); lab.htmlFor = "vault";
+  const lab = h("label", null, "Obsidian vault name (optional, exact spelling)"); lab.htmlFor = "vault";
   out.push(h("div", "card", lab, vault,
-    h("p", "hint", `Creates or replaces the note “USI Mobile/${src}” in that vault.`)));
+    h("p", "hint", `Creates or replaces the note “USI ${src}” in that vault.`)));
   main.replaceChildren(...out);
 
   const md = markdown(p);
   $("#bar").hidden = false;
   $("#add").onclick = () => {
-    const name = (vault.value.trim() || "USI"); localStorage.setItem("usiqr-vault", name);
-    const q = new URLSearchParams({ vault: name, file: `USI Mobile/${src}`, content: md, overwrite: "true" });
-    location.href = "obsidian://new?" + q.toString().replace(/\+/g, "%20");
+    const name = vault.value.trim(); localStorage.setItem("usiqr-vault", name);
+    // no vault → Obsidian uses the vault that is open; note at the vault root (a missing folder makes `new` fail)
+    const params = { file: `USI ${src}`, content: md, overwrite: "true" };
+    if (name) params.vault = name;
+    const query = new URLSearchParams(params).toString().replace(/\+/g, "%20");
+    if (/Android/i.test(navigator.userAgent)) {
+      // Chrome on Android often ignores custom schemes; an intent: link opens the app (or the Play Store) reliably
+      const store = encodeURIComponent("https://play.google.com/store/apps/details?id=md.obsidian");
+      location.href = `intent://new?${query}#Intent;scheme=obsidian;package=md.obsidian;S.browser_fallback_url=${store};end`;
+    } else {
+      location.href = "obsidian://new?" + query;
+    }
+    setTimeout(() => { if (document.visibilityState === "visible") help(md, src); }, 2000);
   };
   $("#share").onclick = async () => {
     try {
@@ -168,6 +179,18 @@ function render(p) {
       else { await navigator.clipboard.writeText(md); flash("Markdown copied."); }
     } catch (e) { if (e.name !== "AbortError") { await navigator.clipboard.writeText(md).catch(() => {}); flash("Markdown copied."); } }
   };
+}
+function help(md, src) {
+  if ($("#help")) return;
+  const copy = h("button", null, "Copy note");
+  copy.onclick = async () => { await navigator.clipboard.writeText(md).catch(() => {}); flash("Note copied — paste it into a new note in Obsidian."); };
+  const card = h("div", "card", h("h2", null, "Obsidian didn't open?"), h("ol", null,
+    h("li", null, "Open Obsidian once and open your vault, then come back here and tap Add to Obsidian again."),
+    h("li", null, "If you typed a vault name, it must match exactly (capital letters too) — or leave it empty."),
+    h("li", null, `Still nothing? Copy the note and paste it into a new note called “USI ${src}”.`)), copy);
+  card.id = "help";
+  $("#main").prepend(card);
+  scrollTo({ top: 0, behavior: "smooth" });
 }
 function flash(text) { const m = h("div", "msg ok", text); $("#main").prepend(m); setTimeout(() => m.remove(), 2500); }
 
